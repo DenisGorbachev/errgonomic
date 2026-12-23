@@ -1,5 +1,4 @@
 use crate::{handle, map_err};
-use std::env::{temp_dir, var_os};
 use std::fs::{File, create_dir_all};
 use std::io;
 use std::io::Write;
@@ -7,20 +6,14 @@ use std::path::PathBuf;
 use tempfile::{NamedTempFile, PersistError};
 use thiserror::Error;
 
-/// Persists the buffer in `ERRGONOMIC_DIR`, or the system temporary directory when unset.
-///
-/// Returns `None` without writing when `ERRGONOMIC_DIR` is empty.
-pub fn write_to_named_temp_file(buf: &[u8]) -> Result<Option<(File, PathBuf)>, WriteToNamedTempFileError> {
+/// Persists the buffer in `dir`.
+pub fn write_to_named_temp_file(dir: impl Into<PathBuf>, buf: &[u8]) -> Result<(File, PathBuf), WriteToNamedTempFileError> {
     use WriteToNamedTempFileError::*;
-    let dir = match var_os("ERRGONOMIC_DIR") {
-        None => temp_dir(),
-        Some(dir) if dir.is_empty() => return Ok(None),
-        Some(dir) => PathBuf::from(dir),
-    };
+    let dir = dir.into();
     handle!(create_dir_all(&dir), CreateDirAllFailed, dir);
     let mut temp = handle!(NamedTempFile::new_in(&dir), CreateTempFileFailed, dir);
     handle!(temp.write_all(buf), WriteFailed);
-    map_err!(temp.keep().map(Some), KeepFailed)
+    map_err!(temp.keep(), KeepFailed)
 }
 
 /// Errors returned by [`write_to_named_temp_file`].

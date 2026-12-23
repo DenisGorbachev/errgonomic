@@ -1,4 +1,4 @@
-use crate::{ErrorDisplayer, WriteToNamedTempFileError, handle, map_err, write_to_named_temp_file};
+use crate::{ErrorDisplayer, WriteToNamedTempFileError, errgonomic_temp_dir, handle, map_err, write_to_named_temp_file};
 use alloc::format;
 use core::error::Error;
 use core::fmt::{self, Formatter};
@@ -21,17 +21,19 @@ pub fn writeln_error_to_formatter<E: Error + ?Sized>(error: &E, f: &mut Formatte
     }
 }
 
-/// Writes the error trace and saves its debug report through [`write_to_named_temp_file`] (unless `ERRGONOMIC_DIR` is empty).
+/// Writes the error trace and saves its debug report in [`errgonomic_temp_dir`] (if any).
 pub fn writeln_error_to_writer_and_file<E: Error>(error: &E, writer: &mut dyn Write) -> Result<(), WritelnErrorToWriterAndFileError> {
     use WritelnErrorToWriterAndFileError::*;
     let displayer = ErrorDisplayer(error);
     map_err!(writeln!(writer, "{displayer}"), WriteFailed)?;
     map_err!(writeln!(writer), WriteFailed)?;
+    let Some(dir) = errgonomic_temp_dir() else {
+        return map_err!(writeln!(writer, "Full error report is disabled (ERRGONOMIC_DIR is empty)"), WriteFailed);
+    };
     let error_debug = format!("{error:#?}");
-    let result = write_to_named_temp_file(error_debug.as_bytes());
+    let result = write_to_named_temp_file(dir, error_debug.as_bytes());
     match result {
-        Ok(None) => map_err!(writeln!(writer, "Full error report is disabled (ERRGONOMIC_DIR is empty)"), WriteFailed),
-        Ok(Some((_file, path_buf))) => {
+        Ok((_file, path_buf)) => {
             map_err!(writeln!(writer, "See the full error report:"), WriteFailed)?;
             if cfg!(windows) {
                 map_err!(writeln!(writer, "{}", path_buf.display()), WriteFailed)?;

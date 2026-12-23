@@ -1,5 +1,23 @@
 # Files
 
+## File: src/functions/errgonomic_temp_dir.rs
+
+````rust
+use std::env::{temp_dir, var_os};
+use std::path::PathBuf;
+
+/// Returns `ERRGONOMIC_DIR`, or the system temporary directory when unset.
+///
+/// Returns `None` when `ERRGONOMIC_DIR` is empty.
+pub fn errgonomic_temp_dir() -> Option<PathBuf> {
+    match var_os("ERRGONOMIC_DIR") {
+        None => Some(temp_dir()),
+        Some(dir) if dir.is_empty() => None,
+        Some(dir) => Some(PathBuf::from(dir)),
+    }
+}
+````
+
 ## File: src/functions/exit.rs
 
 ````rust
@@ -126,7 +144,6 @@ pub fn render_command(command: &Command) -> String {
 
 ````rust
 use crate::{handle, map_err};
-use std::env::{temp_dir, var_os};
 use std::fs::{File, create_dir_all};
 use std::io;
 use std::io::Write;
@@ -134,20 +151,14 @@ use std::path::PathBuf;
 use tempfile::{NamedTempFile, PersistError};
 use thiserror::Error;
 
-/// Persists the buffer in `ERRGONOMIC_DIR`, or the system temporary directory when unset.
-///
-/// Returns `None` without writing when `ERRGONOMIC_DIR` is empty.
-pub fn write_to_named_temp_file(buf: &[u8]) -> Result<Option<(File, PathBuf)>, WriteToNamedTempFileError> {
+/// Persists the buffer in `dir`.
+pub fn write_to_named_temp_file(dir: impl Into<PathBuf>, buf: &[u8]) -> Result<(File, PathBuf), WriteToNamedTempFileError> {
     use WriteToNamedTempFileError::*;
-    let dir = match var_os("ERRGONOMIC_DIR") {
-        None => temp_dir(),
-        Some(dir) if dir.is_empty() => return Ok(None),
-        Some(dir) => PathBuf::from(dir),
-    };
+    let dir = dir.into();
     handle!(create_dir_all(&dir), CreateDirAllFailed, dir);
     let mut temp = handle!(NamedTempFile::new_in(&dir), CreateTempFileFailed, dir);
     handle!(temp.write_all(buf), WriteFailed);
-    map_err!(temp.keep().map(Some), KeepFailed)
+    map_err!(temp.keep(), KeepFailed)
 }
 
 /// Errors returned by [`write_to_named_temp_file`].
@@ -170,7 +181,7 @@ pub enum WriteToNamedTempFileError {
 ## File: src/functions/writeln_error.rs
 
 ````rust
-use crate::{ErrorDisplayer, WriteToNamedTempFileError, handle, map_err, write_to_named_temp_file};
+use crate::{ErrorDisplayer, WriteToNamedTempFileError, errgonomic_temp_dir, handle, map_err, write_to_named_temp_file};
 use alloc::format;
 use core::error::Error;
 use core::fmt::{self, Formatter};
@@ -193,17 +204,19 @@ pub fn writeln_error_to_formatter<E: Error + ?Sized>(error: &E, f: &mut Formatte
     }
 }
 
-/// Writes the error trace and saves its debug report through [`write_to_named_temp_file`] (unless `ERRGONOMIC_DIR` is empty).
+/// Writes the error trace and saves its debug report in [`errgonomic_temp_dir`] (if any).
 pub fn writeln_error_to_writer_and_file<E: Error>(error: &E, writer: &mut dyn Write) -> Result<(), WritelnErrorToWriterAndFileError> {
     use WritelnErrorToWriterAndFileError::*;
     let displayer = ErrorDisplayer(error);
     map_err!(writeln!(writer, "{displayer}"), WriteFailed)?;
     map_err!(writeln!(writer), WriteFailed)?;
+    let Some(dir) = errgonomic_temp_dir() else {
+        return map_err!(writeln!(writer, "Full error report is disabled (ERRGONOMIC_DIR is empty)"), WriteFailed);
+    };
     let error_debug = format!("{error:#?}");
-    let result = write_to_named_temp_file(error_debug.as_bytes());
+    let result = write_to_named_temp_file(dir, error_debug.as_bytes());
     match result {
-        Ok(None) => map_err!(writeln!(writer, "Full error report is disabled (ERRGONOMIC_DIR is empty)"), WriteFailed),
-        Ok(Some((_file, path_buf))) => {
+        Ok((_file, path_buf)) => {
             map_err!(writeln!(writer, "See the full error report:"), WriteFailed)?;
             if cfg!(windows) {
                 map_err!(writeln!(writer, "{}", path_buf.display()), WriteFailed)?;
@@ -585,9 +598,11 @@ cfg_if::cfg_if! {
     if #[cfg(feature = "std")] {
         mod writeln_error;
         mod write_to_named_temp_file;
+        mod errgonomic_temp_dir;
         mod exit;
         pub use writeln_error::*;
         pub use write_to_named_temp_file::*;
+        pub use errgonomic_temp_dir::*;
         pub use exit::*;
     }
 }
