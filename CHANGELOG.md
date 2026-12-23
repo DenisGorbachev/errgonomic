@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/DenisGorbachev/errgonomic/compare/v0.6.1...v0.7.0) - 2026-12-23
+
+### Added
+
+- [**breaking**] skip the error report when ERRGONOMIC_DIR is empty
+
+### Fixed
+
+- Cargo
+
+### Other
+
+- [**breaking**] extract errgonomic_temp_dir
+
 ## [0.6.1](https://github.com/DenisGorbachev/errgonomic/compare/v0.6.0...v0.6.1) - 2026-11-16
 
 ### Fixed
