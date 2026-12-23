@@ -135,15 +135,19 @@ use tempfile::{NamedTempFile, PersistError};
 use thiserror::Error;
 
 /// Persists the buffer in `ERRGONOMIC_DIR`, or the system temporary directory when unset.
-pub fn write_to_named_temp_file(buf: &[u8]) -> Result<(File, PathBuf), WriteToNamedTempFileError> {
+///
+/// Returns `None` without writing when `ERRGONOMIC_DIR` is empty.
+pub fn write_to_named_temp_file(buf: &[u8]) -> Result<Option<(File, PathBuf)>, WriteToNamedTempFileError> {
     use WriteToNamedTempFileError::*;
-    let dir = var_os("ERRGONOMIC_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(temp_dir);
+    let dir = match var_os("ERRGONOMIC_DIR") {
+        None => temp_dir(),
+        Some(dir) if dir.is_empty() => return Ok(None),
+        Some(dir) => PathBuf::from(dir),
+    };
     handle!(create_dir_all(&dir), CreateDirAllFailed, dir);
     let mut temp = handle!(NamedTempFile::new_in(&dir), CreateTempFileFailed, dir);
     handle!(temp.write_all(buf), WriteFailed);
-    map_err!(temp.keep(), KeepFailed)
+    map_err!(temp.keep().map(Some), KeepFailed)
 }
 
 /// Errors returned by [`write_to_named_temp_file`].
@@ -189,7 +193,7 @@ pub fn writeln_error_to_formatter<E: Error + ?Sized>(error: &E, f: &mut Formatte
     }
 }
 
-/// Writes the error trace and saves its debug report through [`write_to_named_temp_file`].
+/// Writes the error trace and saves its debug report through [`write_to_named_temp_file`] (unless `ERRGONOMIC_DIR` is empty).
 pub fn writeln_error_to_writer_and_file<E: Error>(error: &E, writer: &mut dyn Write) -> Result<(), WritelnErrorToWriterAndFileError> {
     use WritelnErrorToWriterAndFileError::*;
     let displayer = ErrorDisplayer(error);
@@ -198,7 +202,8 @@ pub fn writeln_error_to_writer_and_file<E: Error>(error: &E, writer: &mut dyn Wr
     let error_debug = format!("{error:#?}");
     let result = write_to_named_temp_file(error_debug.as_bytes());
     match result {
-        Ok((_file, path_buf)) => {
+        Ok(None) => map_err!(writeln!(writer, "Full error report is disabled (ERRGONOMIC_DIR is empty)"), WriteFailed),
+        Ok(Some((_file, path_buf))) => {
             map_err!(writeln!(writer, "See the full error report:"), WriteFailed)?;
             if cfg!(windows) {
                 map_err!(writeln!(writer, "{}", path_buf.display()), WriteFailed)?;
